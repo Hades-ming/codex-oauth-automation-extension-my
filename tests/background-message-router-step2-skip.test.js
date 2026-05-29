@@ -1,0 +1,388 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const source = fs.readFileSync('background/message-router.js', 'utf8');
+const globalScope = {};
+const api = new Function('self', `${source}; return self.MultiPageBackgroundMessageRouter;`)(globalScope);
+
+function createRouter(overrides = {}) {
+  const events = {
+    logs: [],
+    stepStatuses: [],
+    emailStates: [],
+    finalizePayloads: [],
+    notifyCompletions: [],
+    notifyErrors: [],
+    securityBlocks: [],
+    invalidations: [],
+    executedSteps: [],
+    dataUpdates: [],
+    fetchGeneratedEmailCalls: [],
+    setStateCalls: [],
+    silentEmailStates: [],
+  };
+
+  const router = api.createMessageRouter({
+    addLog: async (message, level) => {
+      events.logs.push({ message, level });
+    },
+    appendAccountRunRecord: async () => null,
+    batchUpdateLuckmailPurchases: async () => {},
+    buildLocalhostCleanupPrefix: () => '',
+    buildLuckmailSessionSettingsPayload: () => ({}),
+    buildPersistentSettingsPayload: () => ({}),
+    broadcastDataUpdate: (payload) => {
+      events.dataUpdates.push(payload);
+    },
+    cancelScheduledAutoRun: async () => {},
+    checkIcloudSession: async () => {},
+    clearAutoRunTimerAlarm: async () => {},
+    clearLuckmailRuntimeState: async () => {},
+    clearStopRequest: () => {},
+    closeLocalhostCallbackTabs: async () => {},
+    closeTabsByUrlPrefix: async () => {},
+    deleteHotmailAccount: async () => {},
+    deleteHotmailAccounts: async () => {},
+    deleteIcloudAlias: async () => {},
+    deleteUsedIcloudAliases: async () => {},
+    disableUsedLuckmailPurchases: async () => {},
+    doesStepUseCompletionSignal: () => false,
+    ensureManualInteractionAllowed: async () => ({}),
+    executeStep: async (step) => {
+      events.executedSteps.push(step);
+    },
+    executeStepViaCompletionSignal: async () => {},
+    exportSettingsBundle: async () => ({}),
+    fetchGeneratedEmail: overrides.fetchGeneratedEmail || (async (state, options) => {
+      events.fetchGeneratedEmailCalls.push({ state, options });
+      return '';
+    }),
+    finalizeStep3Completion: overrides.finalizeStep3Completion || (async (payload) => {
+      events.finalizePayloads.push(payload);
+    }),
+    finalizeIcloudAliasAfterSuccessfulFlow: async () => {},
+    findHotmailAccount: async () => null,
+    flushCommand: async () => {},
+    getCurrentLuckmailPurchase: () => null,
+    getPendingAutoRunTimerPlan: () => null,
+    getSourceLabel: () => '',
+    getState: async () => overrides.state || { stepStatuses: { 3: 'pending' } },
+    getTabId: overrides.getTabId || (async () => null),
+    getStopRequested: () => false,
+    handleAutoRunLoopUnhandledError: async () => {},
+    handleCloudflareSecurityBlocked: overrides.handleCloudflareSecurityBlocked || (async (error) => {
+      const message = typeof error === 'string' ? error : error?.message || '';
+      events.securityBlocks.push(message);
+      return message.replace(/^CF_SECURITY_BLOCKED::/, '') || message;
+    }),
+    importSettingsBundle: async () => {},
+    invalidateDownstreamAfterStepRestart: async (step, options) => {
+      events.invalidations.push({ step, options });
+    },
+    isCloudflareSecurityBlockedError: overrides.isCloudflareSecurityBlockedError || ((error) => /^CF_SECURITY_BLOCKED::/.test(typeof error === 'string' ? error : error?.message || '')),
+    isAutoRunLockedState: () => false,
+    isHotmailProvider: () => false,
+    isLocalhostOAuthCallbackUrl: () => true,
+    isLuckmailProvider: () => false,
+    isStopError: () => false,
+    isTabAlive: overrides.isTabAlive || (async () => false),
+    launchAutoRunTimerPlan: async () => {},
+    listIcloudAliases: async () => [],
+    listLuckmailPurchasesForManagement: async () => [],
+    normalizeHotmailAccounts: (items) => items,
+    normalizeRunCount: (value) => value,
+    AUTO_RUN_TIMER_KIND_SCHEDULED_START: 'scheduled',
+    notifyStepComplete: (step, payload) => {
+      events.notifyCompletions.push({ step, payload });
+    },
+    notifyStepError: (step, error) => {
+      events.notifyErrors.push({ step, error });
+    },
+    patchHotmailAccount: async () => {},
+    registerTab: async () => {},
+    requestStop: async () => {},
+    resetState: async () => {},
+    resumeAutoRun: async () => {},
+    scheduleAutoRun: async () => {},
+    selectLuckmailPurchase: async () => {},
+    setCurrentHotmailAccount: async () => {},
+    setEmailState: async (email) => {
+      events.emailStates.push(email);
+    },
+    setEmailStateSilently: async (email) => {
+      events.silentEmailStates.push(email);
+    },
+    setIcloudAliasPreservedState: async () => {},
+    setIcloudAliasUsedState: async () => {},
+    setLuckmailPurchaseDisabledState: async () => {},
+    setLuckmailPurchasePreservedState: async () => {},
+    setLuckmailPurchaseUsedState: async () => {},
+    setPersistentSettings: async () => {},
+    setState: async (updates) => {
+      events.setStateCalls.push(updates);
+    },
+    setStepStatus: async (step, status) => {
+      events.stepStatuses.push({ step, status });
+    },
+    skipAutoRunCountdown: async () => false,
+    skipStep: async () => {},
+    startAutoRunLoop: async () => {},
+    syncHotmailAccounts: async () => {},
+    testHotmailAccountMailAccess: async () => {},
+    upsertHotmailAccount: async () => {},
+    verifyHotmailAccount: async () => {},
+  });
+
+  return { router, events };
+}
+
+test('message router skips step 3 when step 2 lands on verification page', async () => {
+  const { router, events } = createRouter({
+    state: { stepStatuses: { 3: 'pending' } },
+  });
+
+  await router.handleStepData(2, {
+    email: 'user@example.com',
+    skippedPasswordStep: true,
+  });
+
+  assert.deepStrictEqual(events.emailStates, ['user@example.com']);
+  assert.deepStrictEqual(events.stepStatuses, [{ step: 3, status: 'skipped' }]);
+  assert.equal(events.logs[0]?.message, '步骤 2：提交邮箱后页面直接进入邮箱验证码页，已自动跳过步骤 3。');
+});
+
+test('message router does not overwrite a completed step 3 when step 2 is replayed', async () => {
+  const { router, events } = createRouter({
+    state: { stepStatuses: { 3: 'completed' } },
+  });
+
+  await router.handleStepData(2, {
+    skippedPasswordStep: true,
+  });
+
+  assert.deepStrictEqual(events.stepStatuses, []);
+});
+
+test('message router skips steps 3/4/5 when step 2 detects already logged-in session', async () => {
+  const { router, events } = createRouter({
+    state: { stepStatuses: { 3: 'pending', 4: 'completed', 5: 'pending' } },
+  });
+
+  await router.handleStepData(2, {
+    email: 'user@example.com',
+    skipRegistrationFlow: true,
+    skippedPasswordStep: true,
+  });
+
+  assert.deepStrictEqual(events.emailStates, ['user@example.com']);
+  assert.deepStrictEqual(events.stepStatuses, [
+    { step: 3, status: 'skipped' },
+    { step: 5, status: 'skipped' },
+  ]);
+  assert.equal(events.logs[0]?.message, '步骤 2：检测到当前已登录会话，已自动跳过步骤 3/4/5，流程将直接进入步骤 6。');
+});
+
+test('message router skips step 5 when step 4 reports already logged-in transition', async () => {
+  const { router, events } = createRouter({
+    state: { stepStatuses: { 5: 'pending' } },
+  });
+
+  await router.handleStepData(4, {
+    emailTimestamp: 123,
+    skipProfileStep: true,
+  });
+
+  assert.deepStrictEqual(events.stepStatuses, [{ step: 5, status: 'skipped' }]);
+  assert.equal(events.logs[0]?.message, '步骤 4：检测到账号已直接进入已登录态，已自动跳过步骤 5。');
+});
+
+test('message router finalizes step 3 before marking it completed', async () => {
+  const { router, events } = createRouter();
+
+  const response = await router.handleMessage({
+    type: 'STEP_COMPLETE',
+    step: 3,
+    source: 'signup-page',
+    payload: {
+      email: 'user@example.com',
+      signupVerificationRequestedAt: 123,
+    },
+  }, {});
+
+  assert.deepStrictEqual(events.finalizePayloads, [
+    {
+      email: 'user@example.com',
+      signupVerificationRequestedAt: 123,
+    },
+  ]);
+  assert.deepStrictEqual(events.stepStatuses, [{ step: 3, status: 'completed' }]);
+  assert.deepStrictEqual(events.emailStates, ['user@example.com']);
+  assert.deepStrictEqual(events.notifyCompletions, [
+    {
+      step: 3,
+      payload: {
+        email: 'user@example.com',
+        signupVerificationRequestedAt: 123,
+      },
+    },
+  ]);
+  assert.deepStrictEqual(response, { ok: true });
+});
+
+test('message router marks step 3 failed when post-submit finalize fails', async () => {
+  const { router, events } = createRouter({
+    finalizeStep3Completion: async () => {
+      throw new Error('步骤 3 提交后仍停留在密码页。');
+    },
+  });
+
+  const response = await router.handleMessage({
+    type: 'STEP_COMPLETE',
+    step: 3,
+    source: 'signup-page',
+    payload: {
+      email: 'user@example.com',
+    },
+  }, {});
+
+  assert.deepStrictEqual(events.stepStatuses, [{ step: 3, status: 'failed' }]);
+  assert.deepStrictEqual(events.notifyErrors, [
+    {
+      step: 3,
+      error: '步骤 3 提交后仍停留在密码页。',
+    },
+  ]);
+  assert.equal(events.logs.some(({ message }) => /步骤 3 失败：步骤 3 提交后仍停留在密码页。/.test(message)), true);
+  assert.deepStrictEqual(response, { ok: true, error: '步骤 3 提交后仍停留在密码页。' });
+});
+
+test('message router persists manual phone state together with phone signup flag', async () => {
+  const { router, events } = createRouter({
+    state: {
+      stepStatuses: { 3: 'pending' },
+    },
+  });
+
+  const response = await router.handleMessage({
+    type: 'SET_PHONE_STATE',
+    source: 'sidepanel',
+    payload: {
+      phoneNumber: '66950000001',
+    },
+  }, {});
+
+  assert.deepStrictEqual(events.setStateCalls, [
+    {
+      phoneNumber: '66950000001',
+      signupIdentifierType: 'phone',
+    },
+  ]);
+  assert.deepStrictEqual(events.dataUpdates, [
+    {
+      phoneNumber: '66950000001',
+      signupIdentifierType: 'phone',
+    },
+  ]);
+  assert.deepStrictEqual(response, {
+    ok: true,
+    phoneNumber: '66950000001',
+    signupIdentifierType: 'phone',
+  });
+});
+
+test('message router stops the flow and surfaces cloudflare security block errors', async () => {
+  const { router, events } = createRouter();
+
+  const response = await router.handleMessage({
+    type: 'STEP_ERROR',
+    step: 7,
+    source: 'signup-page',
+    payload: {},
+    error: 'CF_SECURITY_BLOCKED::您已触发Cloudflare 安全防护系统',
+  }, {});
+
+  assert.deepStrictEqual(events.securityBlocks, ['CF_SECURITY_BLOCKED::您已触发Cloudflare 安全防护系统']);
+  assert.deepStrictEqual(events.notifyErrors, [
+    {
+      step: 7,
+      error: '流程已被用户停止。',
+    },
+  ]);
+  assert.deepStrictEqual(response, {
+    ok: true,
+    error: '您已触发Cloudflare 安全防护系统',
+  });
+});
+
+test('message router blocks manual step 4 execution when signup page tab is missing', async () => {
+  const { router, events } = createRouter({
+    getTabId: async () => null,
+    isTabAlive: async () => false,
+  });
+
+  await assert.rejects(
+    () => router.handleMessage({
+      type: 'EXECUTE_STEP',
+      source: 'sidepanel',
+      payload: { step: 4 },
+    }, {}),
+    /手动执行步骤 4 前，请先执行步骤 1 或步骤 2/
+  );
+
+  assert.deepStrictEqual(events.invalidations, []);
+  assert.deepStrictEqual(events.executedSteps, []);
+});
+
+test('message router lets step 7 auth page generate Duck email for phone OAuth binding', async () => {
+  const { router, events } = createRouter({
+    state: {
+      emailGenerator: 'duck',
+      stepStatuses: { 7: 'running' },
+    },
+    fetchGeneratedEmail: async (state, options) => {
+      events.fetchGeneratedEmailCalls.push({ state, options });
+      return 'late@duck.com';
+    },
+  });
+
+  const response = await router.handleMessage({
+    type: 'FETCH_PHONE_OAUTH_DUCK_EMAIL',
+    source: 'signup-page',
+    step: 7,
+    payload: { generateNew: true },
+  }, {});
+
+  assert.deepStrictEqual(response, { ok: true, email: 'late@duck.com', duckEmail: 'late@duck.com' });
+  assert.equal(events.fetchGeneratedEmailCalls.length, 1);
+  assert.equal(events.fetchGeneratedEmailCalls[0].state.emailGenerator, 'duck');
+  assert.equal(events.fetchGeneratedEmailCalls[0].options.generator, 'duck');
+  assert.deepStrictEqual(events.silentEmailStates, ['late@duck.com']);
+  assert.deepStrictEqual(events.setStateCalls, [{
+    duckEmail: 'late@duck.com',
+    email: 'late@duck.com',
+    phoneOAuthEmailBindingPending: true,
+    phoneOAuthEmailBindingCompleted: false,
+  }]);
+  assert.deepStrictEqual(events.dataUpdates, [{ email: 'late@duck.com', duckEmail: 'late@duck.com' }]);
+});
+
+test('message router rejects Duck email generation outside step 7 auth page', async () => {
+  const { router, events } = createRouter({
+    fetchGeneratedEmail: async () => {
+      throw new Error('should not generate email');
+    },
+  });
+
+  await assert.rejects(
+    () => router.handleMessage({
+      type: 'FETCH_PHONE_OAUTH_DUCK_EMAIL',
+      source: 'sidepanel',
+      step: 7,
+      payload: { generateNew: true },
+    }, {}),
+    /无权生成手机号 OAuth 绑定邮箱/
+  );
+
+  assert.deepStrictEqual(events.fetchGeneratedEmailCalls, []);
+});
